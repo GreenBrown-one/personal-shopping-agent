@@ -26,6 +26,9 @@ from personal_shopping_agent.domain.measurements import (
 from personal_shopping_agent.sourcing.discovery import PlatformCandidate, PlatformSearchResult
 
 MAXIMUM_RECALL_QUERIES = 6
+# Personal browsing scale: one person comparing products looks at roughly this many listings.
+# Recall never keeps more unique candidates than this for one request, however many queries run.
+MAXIMUM_RECALL_CANDIDATES = 100
 Verdict = Literal["meets", "violates", "informational"]
 
 _MONITOR_CATEGORY_TOKENS = ("monitor", "display", "显示器", "显示屏")
@@ -185,17 +188,39 @@ def title_signals(request: ShoppingRequest, title: str) -> tuple[TitleSignal, ..
     return tuple(signals)
 
 
-def screen_candidates(
-    request: ShoppingRequest, results: Iterable[PlatformSearchResult]
-) -> RecallScreening:
-    """Merge search results by platform identity and order them by title evidence and price."""
+def count_unique_candidates(results: Iterable[PlatformSearchResult]) -> int:
+    """Return how many distinct platform listings the given search results contain."""
 
+    return len(
+        {
+            (candidate.platform, candidate.external_id)
+            for result in results
+            for candidate in result.candidates
+        }
+    )
+
+
+def screen_candidates(
+    request: ShoppingRequest,
+    results: Iterable[PlatformSearchResult],
+    *,
+    maximum_candidates: int = MAXIMUM_RECALL_CANDIDATES,
+) -> RecallScreening:
+    """Merge search results by platform identity and order them by title evidence and price.
+
+    At most ``maximum_candidates`` distinct listings are kept, in the order they were found.
+    """
+
+    if not 1 <= maximum_candidates <= MAXIMUM_RECALL_CANDIDATES:
+        raise ValueError(f"maximum_candidates must be between 1 and {MAXIMUM_RECALL_CANDIDATES}")
     merged: dict[tuple[str, str], tuple[PlatformCandidate, list[str]]] = {}
     queries: list[str] = []
     for result in results:
         queries.append(result.query)
         for candidate in result.candidates:
             identity = (candidate.platform, candidate.external_id)
+            if identity not in merged and len(merged) >= maximum_candidates:
+                continue
             known, found_by = merged.get(identity, (candidate, []))
             # The same SKU can carry a short or a full title depending on the query; keep the
             # listing that states the most so screening sees every explicit fact.

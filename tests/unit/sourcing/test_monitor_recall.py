@@ -41,6 +41,7 @@ from personal_shopping_agent.sourcing import (
 from personal_shopping_agent.sourcing.assisted import SavedPagePlanner
 from personal_shopping_agent.sourcing.platforms import JDSearchAdapter
 from personal_shopping_agent.sourcing.recall import (
+    MAXIMUM_RECALL_CANDIDATES,
     build_recall_queries,
     is_monitor_request,
     screen_candidates,
@@ -545,3 +546,48 @@ def test_assisted_planner_without_recall_reads_saved_search_for_details() -> Non
         ("search", search_url),
         ("detail", "https://item.jd.com/100356493626.html"),
     ]
+
+
+def test_screening_keeps_at_most_a_person_scale_candidate_set() -> None:
+    first = search("a", *(listing(str(1000 + n), f"显示器 {n}", "900") for n in range(80)))
+    second = search("b", *(listing(str(1060 + n), f"显示器 {n}", "900") for n in range(40)))
+
+    screening = screen_candidates(monitor_request(), (first, second))
+    small = screen_candidates(monitor_request(), (first,), maximum_candidates=3)
+
+    kept = {item.candidate.external_id for item in (*screening.shortlisted, *screening.rejected)}
+    assert len(kept) == MAXIMUM_RECALL_CANDIDATES
+    assert "1099" in kept and "1100" not in kept
+    assert len(small.shortlisted) == 3
+
+
+@pytest.mark.parametrize("maximum_candidates", [0, MAXIMUM_RECALL_CANDIDATES + 1])
+def test_screening_candidate_limit_is_bounded(maximum_candidates: int) -> None:
+    with pytest.raises(ValueError, match="maximum_candidates"):
+        screen_candidates(monitor_request(), (), maximum_candidates=maximum_candidates)
+
+
+def test_collection_stops_searching_once_the_candidate_cap_is_reached() -> None:
+    snapshot = monitor_snapshot()
+    queries = build_recall_queries(snapshot.request)
+    discovery = QueryDiscovery(
+        {
+            queries[0]: tuple(
+                listing(str(2000 + n), f"24.5英寸 2K 320Hz {n}", "999") for n in range(60)
+            ),
+            queries[1]: tuple(
+                listing(str(3000 + n), f"24.5英寸 2K 320Hz {n}", "999") for n in range(60)
+            ),
+        }
+    )
+    unit_of_work = MemoryUnitOfWork(snapshot)
+    service = SearchDetailCollectionService(
+        discovery,
+        RecordingDetails(),
+        lambda: unit_of_work,
+        query_planner=build_recall_queries,
+    )
+
+    asyncio.run(service.collect(snapshot.workflow.id, maximum_candidates=100, maximum_details=1))
+
+    assert discovery.calls == list(queries[:2])

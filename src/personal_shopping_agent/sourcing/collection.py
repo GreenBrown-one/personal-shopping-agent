@@ -27,7 +27,11 @@ from personal_shopping_agent.sourcing.observations import (
     DetailObservation,
     SearchObservation,
 )
-from personal_shopping_agent.sourcing.recall import screen_candidates
+from personal_shopping_agent.sourcing.recall import (
+    MAXIMUM_RECALL_CANDIDATES,
+    count_unique_candidates,
+    screen_candidates,
+)
 
 RecallQueryPlanner = Callable[[ShoppingRequest], tuple[str, ...]]
 
@@ -151,14 +155,18 @@ class SearchDetailCollectionService:
                 if self._query_planner is None
                 else self._query_planner(snapshot.request)
             )
-            search_results = [
-                await self._discovery.discover(
-                    query,
-                    maximum_candidates=maximum_candidates,
-                    screenshot=screenshot,
+            search_results: list[PlatformSearchResult] = []
+            for query in queries:
+                search_results.append(
+                    await self._discovery.discover(
+                        query,
+                        maximum_candidates=maximum_candidates,
+                        screenshot=screenshot,
+                    )
                 )
-                for query in queries
-            ]
+                # Stop issuing searches once a person-scale candidate set has been seen.
+                if count_unique_candidates(search_results) >= MAXIMUM_RECALL_CANDIDATES:
+                    break
             if self._query_planner is None:
                 selected = search_results[0].candidates
             else:
