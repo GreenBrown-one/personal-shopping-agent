@@ -45,6 +45,7 @@ from personal_shopping_agent.sourcing.platforms.jd import (
     JD_SUBRESOURCE_DOMAINS,
 )
 from personal_shopping_agent.sourcing.platforms.socpk import SOCPK_DOMAIN, SOCPK_HOST
+from personal_shopping_agent.sourcing.recall import build_recall_queries
 
 
 def create_jd_collection_policy() -> NavigationPolicy:
@@ -94,6 +95,7 @@ def create_jd_pipeline_service(
         CandidateDiscoveryService(page_collector, JDSearchAdapter()),
         ProductDetailService(page_collector, JDDetailAdapter()),
         lambda: SQLiteSearchDetailUnitOfWork(session_factory),
+        query_planner=build_recall_queries,
     )
     return ShoppingDecisionPipelineService(
         workflow_service,

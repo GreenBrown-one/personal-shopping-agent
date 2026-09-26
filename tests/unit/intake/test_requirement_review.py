@@ -62,6 +62,9 @@ def test_complete_request_is_ready_to_start_and_rank() -> None:
         "storage_capacity",
         "memory_capacity",
         "chip_performance",
+        "refresh_rate",
+        "vertical_resolution",
+        "hdmi_version",
     ]
 
 

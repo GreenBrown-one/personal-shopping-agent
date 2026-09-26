@@ -87,6 +87,7 @@ from personal_shopping_agent.sourcing.browser import (
 )
 from personal_shopping_agent.sourcing.platforms import JDSearchAdapter
 from personal_shopping_agent.sourcing.platforms.jd import jd_page_key
+from personal_shopping_agent.sourcing.recall import build_recall_queries
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -340,8 +341,8 @@ def create_mcp_server(
             """Show the search and product pages the pipeline will read and which are saved."""
 
             snapshot = workflow_service.get(request.workflow_id)
-            return await planner.plan(
-                snapshot.request.query,
+            return await planner.plan_request(
+                snapshot.request,
                 maximum_candidates=request.maximum_candidates,
                 maximum_details=request.maximum_details,
             )
@@ -413,7 +414,9 @@ def create_server_for_database(
         ),
         chip_benchmark=bool(independent_providers),
         collection_mode=CollectionMode.ASSISTED,
-        page_planner=SavedPagePlanner(collector, JDSearchAdapter()),
+        page_planner=SavedPagePlanner(
+            collector, JDSearchAdapter(), query_planner=build_recall_queries
+        ),
     )
 
 

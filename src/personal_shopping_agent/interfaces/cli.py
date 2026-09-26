@@ -22,6 +22,7 @@ from personal_shopping_agent.automation import (
     WorkflowDeletionConfirmationError,
     WorkflowDeletionPlanStaleError,
 )
+from personal_shopping_agent.domain import ShoppingRequest
 from personal_shopping_agent.evolution import ImprovementCaseBuilder, is_stable_code
 from personal_shopping_agent.infrastructure.benchmark_store import (
     BenchmarkStoreError,
@@ -30,6 +31,7 @@ from personal_shopping_agent.infrastructure.benchmark_store import (
 from personal_shopping_agent.infrastructure.settings import (
     benchmark_file_from_environment,
     database_url_from_environment,
+    inbox_directory_from_environment,
 )
 from personal_shopping_agent.infrastructure.storage import (
     DatabaseMigrationError,
@@ -58,6 +60,7 @@ from personal_shopping_agent.interfaces.host_config import (
     claude_desktop_config_path,
     install_claude_desktop_server,
 )
+from personal_shopping_agent.interfaces.shortlist import build_shortlist
 from personal_shopping_agent.sourcing.benchmarks import (
     ChipBenchmarkReference,
     chip_name_token,
@@ -71,6 +74,7 @@ from personal_shopping_agent.sourcing.browser import (
     NavigationPolicyError,
     StatusPageCollector,
 )
+from personal_shopping_agent.sourcing.discovery import PlatformAccessRestrictedError
 from personal_shopping_agent.sourcing.platforms.jd import JD_SIGN_IN_URL
 from personal_shopping_agent.sourcing.platforms.socpk import (
     SOCPK_OVERALL_URL,
@@ -199,6 +203,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="sign in yourself in a visible browser using the dedicated local profile",
     )
     login_parser.add_argument("platform", choices=("jd",))
+    shortlist_parser = commands.add_parser(
+        "shortlist",
+        help="screen saved search pages for a structured request with multi-query recall",
+    )
+    shortlist_parser.add_argument("request", help="path to a ShoppingRequest JSON file")
+    shortlist_parser.add_argument(
+        "--inbox", help="saved-page directory; defaults to PERSONAL_SHOPPING_INBOX_DIR"
+    )
     improvement_parser = commands.add_parser(
         "improvement-case",
         help="print a local sanitized improvement case preview; nothing is uploaded",
@@ -636,6 +648,32 @@ async def _sign_in_session(browser: SignInBrowser, wait_for_user: Callable[[], N
     return ""
 
 
+def _run_shortlist(
+    namespace: argparse.Namespace,
+    *,
+    environment: Mapping[str, str] | None,
+) -> int:
+    try:
+        request = ShoppingRequest.model_validate_json(
+            Path(cast(str, namespace.request)).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        _emit_data_error(
+            "invalid_request_file",
+            "The request file is missing or is not a valid ShoppingRequest JSON document.",
+            command="shortlist",
+        )
+        return 2
+    inbox = Path(cast(str | None, namespace.inbox) or inbox_directory_from_environment(environment))
+    try:
+        payload = build_shortlist(request, inbox)
+    except PlatformAccessRestrictedError as error:
+        _emit_data_error(error.code, str(error), command="shortlist")
+        return 2
+    _emit(payload)
+    return 0 if payload["ok"] else 1
+
+
 def _run_login(
     namespace: argparse.Namespace,
     *,
@@ -711,6 +749,9 @@ def main(
             environment=environment,
             browser_factory=benchmark_browser_factory,
         )
+
+    if command_name == "shortlist":
+        return _run_shortlist(namespace, environment=environment)
 
     if command_name == "login":
         return _run_login(

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from personal_shopping_agent.domain import ShoppingRequest
 from personal_shopping_agent.domain.workflow import (
     InvalidWorkflowTransitionError,
     ShoppingWorkflow,
@@ -26,6 +27,9 @@ from personal_shopping_agent.sourcing.observations import (
     DetailObservation,
     SearchObservation,
 )
+from personal_shopping_agent.sourcing.recall import screen_candidates
+
+RecallQueryPlanner = Callable[[ShoppingRequest], tuple[str, ...]]
 
 
 class SearchDetailCollectionResult(BaseModel):
@@ -35,6 +39,7 @@ class SearchDetailCollectionResult(BaseModel):
 
     snapshot: WorkflowSnapshot
     search_observation: SearchObservation
+    additional_search_observations: tuple[SearchObservation, ...] = ()
     detail_observations: tuple[DetailObservation, ...] = Field(min_length=1)
 
 
@@ -111,7 +116,9 @@ class SearchDetailCollectionService:
         *,
         state_machine: WorkflowStateMachine | None = None,
         clock: Callable[[], datetime] = workflow_now,
+        query_planner: RecallQueryPlanner | None = None,
     ) -> None:
+        self._query_planner = query_planner
         self._discovery = discovery
         self._details = details
         self._unit_of_work_factory = unit_of_work_factory
@@ -139,24 +146,38 @@ class SearchDetailCollectionService:
                     "search/detail collection requires a request_validated workflow"
                 )
 
-            search_result = await self._discovery.discover(
-                snapshot.request.query,
-                maximum_candidates=maximum_candidates,
-                screenshot=screenshot,
+            queries = (
+                (snapshot.request.query,)
+                if self._query_planner is None
+                else self._query_planner(snapshot.request)
             )
-            if not search_result.candidates:
+            search_results = [
+                await self._discovery.discover(
+                    query,
+                    maximum_candidates=maximum_candidates,
+                    screenshot=screenshot,
+                )
+                for query in queries
+            ]
+            if self._query_planner is None:
+                selected = search_results[0].candidates
+            else:
+                screening = screen_candidates(snapshot.request, search_results)
+                selected = tuple(item.candidate for item in screening.shortlisted)
+            if not selected:
                 raise NoCandidatesDiscoveredError(
                     "The platform search returned no candidates; collection was not committed."
                 )
 
-            search_observation = SearchObservation(
-                request_id=snapshot.request.id,
-                result=search_result,
-            )
-            unit_of_work.add_search_observation(search_observation)
+            search_observations = [
+                SearchObservation(request_id=snapshot.request.id, result=search_result)
+                for search_result in search_results
+            ]
+            for search_observation in search_observations:
+                unit_of_work.add_search_observation(search_observation)
 
             detail_observations: list[DetailObservation] = []
-            for candidate in search_result.candidates[:maximum_details]:
+            for candidate in selected[:maximum_details]:
                 detail = await self._details.collect(candidate, screenshot=screenshot)
                 observation = DetailObservation(
                     request_id=snapshot.request.id,
@@ -183,7 +204,8 @@ class SearchDetailCollectionService:
             )
             result = SearchDetailCollectionResult(
                 snapshot=updated_snapshot,
-                search_observation=search_observation,
+                search_observation=search_observations[0],
+                additional_search_observations=tuple(search_observations[1:]),
                 detail_observations=tuple(detail_observations),
             )
             unit_of_work.commit()

@@ -40,6 +40,16 @@ _RESTRICTION_MARKERS = (
 )
 
 
+# 2026 search page: result cards are script-driven divs with hashed CSS-module class names.
+# Only the stable, human-readable class and the hashed-class *prefixes* are relied upon.
+_JD_2026_CARD_CLASS = "plugin_goodsCardWrapper"
+_JD_2026_FIELD_PREFIXES = (("_price_", "price"), ("_name_", "seller"))
+
+
+def _has_class_prefix(classes: frozenset[str], prefix: str) -> bool:
+    return any(value.startswith(prefix) for value in classes)
+
+
 @dataclass(slots=True)
 class _CandidateBuffer:
     sku: str
@@ -70,18 +80,67 @@ class _JDSearchHTMLParser(HTMLParser):
         self._capture_field: str | None = None
         self._capture_depth: int = 0
         self._capture_parts: list[str] = []
+        self._card_tag: str = "li"
+        self._modern: bool = False
+        self._title_container_depth: int | None = None
+
+    def _start_card(self, tag: str, sku: str, *, modern: bool) -> None:
+        self._current = _CandidateBuffer(sku=sku)
+        self._card_tag = tag
+        self._modern = modern
+        self._depth = 1
+        self._title_container_depth = None
+        if modern and _SKU_PATTERN.fullmatch(sku.strip()):
+            # 2026 cards navigate by script; the canonical item URL is derived from the SKU.
+            self._current.link = f"https://{JD_ITEM_HOST}/{sku.strip()}.html"
+
+    def _handle_modern_start(
+        self, tag: str, attributes: dict[str, str | None], classes: frozenset[str]
+    ) -> None:
+        current = self._current
+        assert current is not None
+        if self._title_container_depth is None and _has_class_prefix(
+            classes, "_goods_title_container_"
+        ):
+            self._title_container_depth = self._depth
+        title = attributes.get("title")
+        if (
+            self._title_container_depth is not None
+            and tag == "span"
+            and title
+            and not current.title_parts
+        ):
+            current.title_parts.append(title)
+        if self._capture_field is None:
+            field_name = next(
+                (
+                    value
+                    for prefix, value in _JD_2026_FIELD_PREFIXES
+                    if _has_class_prefix(classes, prefix)
+                ),
+                None,
+            )
+            if field_name is not None and not getattr(current, f"{field_name}_parts"):
+                self._capture_field = field_name
+                self._capture_depth = self._depth
+                self._capture_parts = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
         classes = frozenset((attributes.get("class") or "").split())
         if self._current is None:
             if tag == "li" and "gl-item" in classes:
-                self._current = _CandidateBuffer(sku=attributes.get("data-sku") or "")
-                self._depth = 1
+                self._start_card(tag, attributes.get("data-sku") or "", modern=False)
+            elif tag == "div" and _JD_2026_CARD_CLASS in classes:
+                self._start_card(tag, attributes.get("data-sku") or "", modern=True)
             return
 
         if tag not in self._VOID_TAGS:
             self._depth += 1
+
+        if self._modern:
+            self._handle_modern_start(tag, attributes, classes)
+            return
 
         if tag == "a" and self._current.link is None:
             self._current.link = attributes.get("href")
@@ -112,7 +171,10 @@ class _JDSearchHTMLParser(HTMLParser):
             self._capture_field = None
             self._capture_parts = []
 
-        if tag == "li" and self._depth == 1:
+        if self._title_container_depth == self._depth:
+            self._title_container_depth = None
+
+        if tag == self._card_tag and self._depth == 1:
             self.candidates.append(current)
             self._current = None
             self._depth = 0
