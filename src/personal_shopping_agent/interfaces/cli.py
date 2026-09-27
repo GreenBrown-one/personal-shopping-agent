@@ -47,6 +47,7 @@ from personal_shopping_agent.infrastructure.storage import (
     require_current_database,
     upgrade_database,
 )
+from personal_shopping_agent.interfaces.compare import build_comparison_report
 from personal_shopping_agent.interfaces.composition import (
     create_benchmark_policy,
     create_jd_sign_in_policy,
@@ -61,6 +62,8 @@ from personal_shopping_agent.interfaces.host_config import (
     install_claude_desktop_server,
 )
 from personal_shopping_agent.interfaces.shortlist import build_shortlist
+from personal_shopping_agent.presentation.comparison_report import render_comparison_markdown
+from personal_shopping_agent.presentation.connectivity import HdmiLink
 from personal_shopping_agent.sourcing.benchmarks import (
     ChipBenchmarkReference,
     chip_name_token,
@@ -198,6 +201,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     show_parser = benchmark_commands.add_parser("show", help="print the stored chip scores")
     show_parser.add_argument("--filter", help="only chips whose folded name contains this text")
+    compare_parser = commands.add_parser(
+        "compare",
+        help="compare shortlisted products from saved search and detail pages (Markdown)",
+    )
+    compare_parser.add_argument("request", help="path to a ShoppingRequest JSON file")
+    compare_parser.add_argument(
+        "--inbox", help="saved-page directory; defaults to PERSONAL_SHOPPING_INBOX_DIR"
+    )
+    compare_parser.add_argument(
+        "--source-hdmi",
+        choices=[link.value for link in HdmiLink],
+        help="your computer's HDMI output capability; omit to see best and worst cases",
+    )
+    compare_parser.add_argument("--max-products", type=int, default=8)
     login_parser = commands.add_parser(
         "login",
         help="sign in yourself in a visible browser using the dedicated local profile",
@@ -648,21 +665,62 @@ async def _sign_in_session(browser: SignInBrowser, wait_for_user: Callable[[], N
     return ""
 
 
+def _load_request(path: str, *, command: str) -> ShoppingRequest | None:
+    try:
+        return ShoppingRequest.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _emit_data_error(
+            "invalid_request_file",
+            "The request file is missing or is not a valid ShoppingRequest JSON document.",
+            command=command,
+        )
+        return None
+
+
+def _run_compare(
+    namespace: argparse.Namespace,
+    *,
+    environment: Mapping[str, str] | None,
+) -> int:
+    request = _load_request(cast(str, namespace.request), command="compare")
+    if request is None:
+        return 2
+    maximum_products = cast(int, namespace.max_products)
+    if not 1 <= maximum_products <= 20:
+        _emit_data_error(
+            "invalid_max_products", "--max-products must be between 1 and 20.", command="compare"
+        )
+        return 2
+    source_value = cast(str | None, namespace.source_hdmi)
+    inbox = Path(cast(str | None, namespace.inbox) or inbox_directory_from_environment(environment))
+    try:
+        report = build_comparison_report(
+            request,
+            inbox,
+            source=None if source_value is None else HdmiLink(source_value),
+            maximum_products=maximum_products,
+        )
+    except PlatformAccessRestrictedError as error:
+        _emit_data_error(error.code, str(error), command="compare")
+        return 2
+    if report is None:
+        _emit_data_error(
+            "no_search_pages",
+            "No recall search page is saved yet; run `shortlist` to see which pages to save.",
+            command="compare",
+        )
+        return 1
+    print(render_comparison_markdown(report), end="")
+    return 0
+
+
 def _run_shortlist(
     namespace: argparse.Namespace,
     *,
     environment: Mapping[str, str] | None,
 ) -> int:
-    try:
-        request = ShoppingRequest.model_validate_json(
-            Path(cast(str, namespace.request)).read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
-        _emit_data_error(
-            "invalid_request_file",
-            "The request file is missing or is not a valid ShoppingRequest JSON document.",
-            command="shortlist",
-        )
+    request = _load_request(cast(str, namespace.request), command="shortlist")
+    if request is None:
         return 2
     inbox = Path(cast(str | None, namespace.inbox) or inbox_directory_from_environment(environment))
     try:
@@ -749,6 +807,9 @@ def main(
             environment=environment,
             browser_factory=benchmark_browser_factory,
         )
+
+    if command_name == "compare":
+        return _run_compare(namespace, environment=environment)
 
     if command_name == "shortlist":
         return _run_shortlist(namespace, environment=environment)

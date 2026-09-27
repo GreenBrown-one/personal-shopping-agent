@@ -31,6 +31,8 @@ _PRICE_PATTERN = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
 _FULLWIDTH_COLON = "\uff1a"
 _RESTRICTION_MARKERS = ("请输入验证码", "安全验证", "访问过于频繁", "访问频繁", "captcha")
 _OFF_SHELF_MARKERS = ("该商品已下柜", "商品已下架")
+# 2026 item pages replace the delivery estimate with this notice when the SKU cannot be bought.
+_SOLD_OUT_MARKERS = ("此商品暂时售完",)
 
 
 @dataclass(slots=True)
@@ -316,7 +318,14 @@ class JDDetailAdapter:
         store_type, store_basis = classify_jd_store(parsed.seller, None)
         selected = next((variant for variant in parsed.variants if variant.selected), None)
         off_shelf = any(marker in page.html for marker in _OFF_SHELF_MARKERS)
-        stock_status = "无货" if selected is not None and selected.out_of_stock else None
+        sold_out = any(marker in page.html for marker in _SOLD_OUT_MARKERS)
+        stock_status = (
+            "无货"
+            if selected is not None and selected.out_of_stock
+            else "无货 暂时售完"
+            if sold_out
+            else None
+        )
         headline = _parse_price([parsed.displayed_price or ""])
         # A labelled headline price ("政府补贴价", "券后价") depends on eligibility, so it is
         # kept as conditional rather than presented as the unconditional displayed price.

@@ -1,0 +1,270 @@
+"""Comparison assembly and Markdown rendering from sourced facts."""
+
+# ruff: noqa: RUF001 -- Chinese report copy intentionally uses full-width punctuation.
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from pydantic import HttpUrl
+
+from personal_shopping_agent.domain import (
+    Budget,
+    Money,
+    ShoppingCriterion,
+    ShoppingRequest,
+    StoreType,
+)
+from personal_shopping_agent.presentation.comparison import (
+    FactSource,
+    HdmiVerdict,
+    build_comparison,
+    market_sample,
+)
+from personal_shopping_agent.presentation.comparison_report import render_comparison_markdown
+from personal_shopping_agent.presentation.connectivity import HdmiClaim, HdmiLink
+from personal_shopping_agent.sourcing import (
+    PlatformCandidate,
+    PlatformProductDetail,
+    PlatformSearchResult,
+    PlatformSpecificationObservation,
+)
+from personal_shopping_agent.sourcing.recall import screen_candidates
+
+NOW = datetime(2026, 9, 26, 20, 0, tzinfo=UTC)
+
+
+def request(*, refresh: bool = True) -> ShoppingRequest:
+    criteria = [
+        ShoppingCriterion(
+            key="vertical_resolution",
+            hard_requirement=True,
+            minimum=Decimal("1440"),
+            maximum=Decimal("1440"),
+            unit="p",
+        )
+    ]
+    if refresh:
+        criteria.append(
+            ShoppingCriterion(
+                key="refresh_rate", hard_requirement=True, minimum=Decimal("201"), unit="Hz"
+            )
+        )
+    return ShoppingRequest(
+        query="24寸 2K 高刷 | 显示器",
+        category="显示器",
+        budget=Budget(
+            maximum=Money(amount=Decimal("1000")), stretch_maximum=Money(amount=Decimal("1300"))
+        ),
+        criteria=tuple(criteria),
+    )
+
+
+def listing(
+    sku: str, title: str, price: str | None, seller: str | None = None
+) -> PlatformCandidate:
+    return PlatformCandidate(
+        platform="jd",
+        external_id=sku,
+        title=title,
+        product_url=HttpUrl(f"https://item.jd.com/{sku}.html"),
+        displayed_price=None if price is None else Decimal(price),
+        seller_name=seller,
+    )
+
+
+def detail(sku: str, title: str, specs: dict[str, str], **fields: object) -> PlatformProductDetail:
+    values: dict[str, object] = {
+        "platform": "jd",
+        "external_id": sku,
+        "title": title,
+        "product_url": f"https://item.jd.com/{sku}.html",
+        "captured_at": NOW,
+        "specifications": tuple(
+            PlatformSpecificationObservation(key=key, raw_value=value)
+            for key, value in specs.items()
+        ),
+    }
+    values.update(fields)
+    return PlatformProductDetail.model_validate(values)
+
+
+MARKET = tuple(
+    listing(str(900 + n), f"示例 24.5英寸 2K {200 + 10 * n}Hz", str(400 + 4 * (200 + 10 * n)))
+    for n in range(10)
+)
+
+
+def screening(*candidates: PlatformCandidate):
+    return screen_candidates(
+        request(),
+        (
+            PlatformSearchResult(
+                platform="jd",
+                query="q",
+                source_url=HttpUrl("https://search.jd.com/Search?keyword=q"),
+                captured_at=NOW,
+                candidates=(*candidates, *MARKET),
+            ),
+        ),
+    )
+
+
+def test_comparison_prefers_specification_facts_and_explains_every_gap() -> None:
+    full = listing("1", "KTC 24.5英寸2K 320Hz 满血HDMI2.1", "1195")
+    bare = listing("2", "迅龙 24.5英寸 2K 320Hz HDMI2.1", "1034")
+    silent = listing("3", "科睿 24.5英寸 2K300Hz 超频320Hz", "1289", seller="科睿专卖店")
+    unknown_res = listing("4", "某牌 300Hz 电竞屏", "999")
+    details = {
+        "1": detail(
+            "1",
+            "KTC24.5英寸2K 320Hz 满血HDMI2.1 大师25M3",
+            {
+                "屏幕刷新率": "300Hz",
+                "分辨率": "2560*1440",
+                "接口": "HDMI DP",
+                "支架底座": "普通",
+                "电源类型": "外接电源适配器",
+                "品牌": "KTC",
+            },
+            brand="KTC",
+            conditional_price=Decimal("1195.2"),
+            promotion_conditions=("政府补贴价",),
+            seller_name="KTC京东自营旗舰店",
+            store_type=StoreType.PLATFORM_SELF_OPERATED,
+        ),
+        "3": detail(
+            "3",
+            "科睿 24.5英寸 2K300Hz 超频320Hz",
+            {"屏幕刷新率": "320Hz", "接口": "HDMI 2.1 x2", "面板": "Mini LED"},
+            displayed_price=Decimal("1289.7"),
+            seller_name="科睿专卖店",
+            stock_status="无货",
+            in_stock=False,
+        ),
+    }
+
+    report = build_comparison(
+        request(), screening(full, bare, silent, unknown_res), details, maximum_products=8
+    )
+    by_id = {product.external_id: product for product in report.products}
+
+    ktc = by_id["1"]
+    assert (ktc.native_refresh, ktc.native_refresh_source) == (300, FactSource.SPECIFICATION)
+    assert ktc.hdmi_claim is HdmiClaim.FULL_21 and ktc.hdmi_verdict is HdmiVerdict.DEPENDS
+    assert ktc.price == Decimal("1195.2") and ktc.price_label == "政府补贴价"
+    assert ktc.self_operated is True and ktc.brand is not None
+    assert any("超频" in note for note in ktc.notes)
+    assert any("普通" in note for note in ktc.notes)
+    assert any("外置电源" in note for note in ktc.notes)
+
+    koorui = by_id["3"]
+    assert koorui.mini_led and koorui.in_stock is False and koorui.self_operated is False
+    assert any("需向客服确认" in note for note in koorui.notes)
+    assert report.products[-1].external_id == "3"
+
+    assert by_id["2"].native_refresh_source is FactSource.TITLE
+    assert any("未读取详情页" in note for note in by_id["2"].notes)
+    assert by_id["4"].resolution is None and by_id["4"].hdmi_verdict is HdmiVerdict.UNKNOWN
+    assert {"https://item.jd.com/2.html", "https://item.jd.com/4.html"} <= set(
+        report.missing_details
+    )
+    assert "https://item.jd.com/1.html" not in report.missing_details
+    assert report.model is not None and report.required_refresh == 201
+
+    markdown = render_comparison_markdown(report)
+    assert "满血 HDMI 2.1" in markdown and "HDMI 2.1（带宽未声明）" in markdown
+    assert "## 未读取的详情页" in markdown and "24寸 2K 高刷 显示器" in markdown
+    assert "¥1195.2（政府补贴价）" in markdown and "科睿专卖店" in markdown
+    assert "（样本中无 MiniLED）" in markdown
+
+
+def test_verdicts_follow_a_known_source_and_missing_requirements() -> None:
+    full = listing("1", "KTC 24.5英寸2K 300Hz 满血HDMI2.1", "1195")
+    old = listing("2", "旧款 24.5英寸 2K 300Hz HDMI2.0", "899")
+    plain = listing("3", "无接口信息 24.5英寸 2K 300Hz", "999")
+
+    known = build_comparison(
+        request(), screening(full, old, plain), {}, source=HdmiLink.FRL48, maximum_products=3
+    )
+    verdicts = {product.external_id: product.hdmi_verdict for product in known.products}
+    no_refresh = build_comparison(request(refresh=False), screening(full), {}, maximum_products=1)
+
+    assert verdicts == {"1": HdmiVerdict.YES, "2": HdmiVerdict.NO, "3": HdmiVerdict.UNKNOWN}
+    assert no_refresh.products[0].hdmi_verdict is HdmiVerdict.UNKNOWN
+    assert no_refresh.required_refresh is None
+    markdown = render_comparison_markdown(known)
+    assert "frl48" in markdown and "300Hz" in markdown
+
+
+def test_small_market_sample_and_unpriced_listings_are_not_valued() -> None:
+    lonely = screen_candidates(
+        request(),
+        (
+            PlatformSearchResult(
+                platform="jd",
+                query="q",
+                source_url=HttpUrl("https://search.jd.com/Search?keyword=q"),
+                captured_at=NOW,
+                candidates=(listing("1", "无价格 显示器", None),),
+            ),
+        ),
+    )
+
+    report = build_comparison(request(), lonely, {"1": detail("1", "无价格 显示器", {})})
+    markdown = render_comparison_markdown(report)
+
+    assert report.model is None and report.products[0].residual is None
+    assert "可比样本不足" in markdown and "无法估值" in markdown
+    assert "| 未知 | 未知 |" in markdown  # price and native refresh unknown
+    assert "未读取的详情页" not in markdown
+
+
+@pytest.mark.parametrize("maximum_products", [0, 21])
+def test_comparison_size_is_bounded(maximum_products: int) -> None:
+    with pytest.raises(ValueError, match="maximum_products"):
+        build_comparison(request(), screening(), {}, maximum_products=maximum_products)
+
+
+def test_value_wording_marks_clear_bargains_and_premiums() -> None:
+    report = build_comparison(
+        request(), screening(listing("1", "A 24.5英寸 2K 300Hz", "999")), {}, maximum_products=3
+    )
+    assert report.model is not None
+    products = tuple(
+        replace(product, residual=residual)
+        for product, residual in zip(
+            report.products,
+            (-10 * report.model.residual_sd, 10 * report.model.residual_sd, 0.0),
+            strict=True,
+        )
+    )
+
+    markdown = render_comparison_markdown(replace(report, products=products))
+
+    assert "明显便宜" in markdown and "明显偏贵" in markdown and "正常范围" in markdown
+
+
+def test_market_sample_leaves_out_other_segments() -> None:
+    kept = listing("1", "普通 24.5英寸 2K 300Hz", "999")
+    tn_panel = listing("2", "极速 24.5英寸 2K 300Hz TN面板", "899")
+    fast_tn = listing("3", "HKC 24.1英寸 2K 420Hz FastTN", "999")
+    far_above = listing("4", "旗舰 24.5英寸 2K 300Hz", "5000")
+    other_lines = listing("5", "入门 24.5英寸 1080P 300Hz", "599")
+    screened = screen_candidates(
+        request(),
+        (
+            PlatformSearchResult(
+                platform="jd",
+                query="q",
+                source_url=HttpUrl("https://search.jd.com/Search?keyword=q"),
+                captured_at=NOW,
+                candidates=(kept, tn_panel, fast_tn, far_above, other_lines),
+            ),
+        ),
+    )
+
+    sample = market_sample(request(), screened)
+
+    assert [(item.price, item.refresh_hz) for item in sample] == [(999.0, 300.0)]

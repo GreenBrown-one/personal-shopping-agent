@@ -1,5 +1,7 @@
 """2026 JD item layout: fixture-driven parsing, no live site contacted."""
 
+# ruff: noqa: RUF001 -- Chinese page and report text intentionally uses full-width punctuation.
+
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -149,3 +151,11 @@ def test_2026_parser_ignores_unmatched_end_tags_and_void_tags_in_skipped_blocks(
 
     assert parsed.title == "A"
     assert parsed.specifications == ()
+
+
+def test_adapter_2026_sold_out_notice_means_out_of_stock() -> None:
+    html = HTML.replace("23:00前付款，预计明天送达", "此商品暂时售完")
+
+    detail = JDDetailAdapter().parse_detail(candidate(), Page(html))
+
+    assert (detail.stock_status, detail.in_stock) == ("无货 暂时售完", False)
