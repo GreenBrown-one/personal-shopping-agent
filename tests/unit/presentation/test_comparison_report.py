@@ -335,3 +335,145 @@ def test_missing_facts_break_ties_but_do_not_outrank_value() -> None:
     assert "未知（页面未写 HDMI 版本，不代表不支持）" in markdown
     assert "未知（缺少分辨率或刷新率）" in markdown
     assert "- 特点（页面明示）：氧化物 TFT 背板" in markdown
+
+
+def ladder_request() -> ShoppingRequest:
+    base = request()
+    return base.model_copy(
+        update={
+            "criteria": (
+                *base.criteria,
+                ShoppingCriterion(
+                    key="display_size",
+                    hard_requirement=True,
+                    minimum=Decimal("23.8"),
+                    maximum=Decimal("24.5"),
+                    unit="inch",
+                ),
+            )
+        }
+    )
+
+
+def test_brand_ladder_explains_where_the_extra_money_goes() -> None:
+    low = listing("1", "KOORUI 24.5英寸 2K 260Hz 硬件低蓝光 HDR400", "859.5")
+    high = listing("2", "KOORUI 24.5英寸 2K 300Hz 氧化物技术 HDR600", "1289.7")
+    top = listing("5", "KOORUI 24.5英寸 2K 360Hz HDMI2.1 HDR600", "1299")
+    lone = listing("3", "KTC 24.5英寸 2K 300Hz 满血HDMI2.1", "1195")
+    wrong = listing("4", "AMZFAST 24.5英寸 2K 320Hz", "948")
+    koorui = {"品牌": "KOORUI", "分辨率": "2560*1440", "屏幕尺寸": "24.5英寸"}
+    details = {
+        "1": detail(
+            "1",
+            low.title,
+            {
+                **koorui,
+                "屏幕刷新率": "260Hz",
+                "支架底座": "普通",
+                "亮度": "400cd/㎡",
+                "电源类型": "外接电源适配器",
+            },
+            brand="KOORUI",
+            model="X5Plus",
+            displayed_price=Decimal("859.5"),
+            store_type=StoreType.PLATFORM_SELF_OPERATED,
+        ),
+        "2": detail(
+            "2",
+            high.title,
+            {
+                **koorui,
+                "屏幕刷新率": "300Hz",
+                "支架底座": "升降",
+                "亮度": "350cd/㎡",
+                "电源类型": "内置电源",
+            },
+            brand="KOORUI",
+            model="Q50X3",
+            displayed_price=Decimal("1289.7"),
+            store_type=StoreType.PLATFORM_SELF_OPERATED,
+        ),
+        "5": detail(
+            "5",
+            top.title,
+            {**koorui, "屏幕刷新率": "360Hz"},
+            brand="KOORUI（科睿）",
+            model="Q50X4",
+            displayed_price=Decimal("1299"),
+            seller_name="科睿专卖店",
+        ),
+        "3": detail("3", lone.title, {"屏幕刷新率": "300Hz"}, displayed_price=Decimal("1195")),
+        "4": detail(
+            "4",
+            wrong.title,
+            {"分辨率": "1920*1080", "屏幕尺寸": "27英寸", "屏幕刷新率": "420Hz"},
+            displayed_price=Decimal("948"),
+        ),
+    }
+
+    report = build_comparison(
+        ladder_request(), screening(low, high, top, lone, wrong), details, maximum_products=1
+    )
+    ladders = {ladder.brand: ladder for ladder in report.ladders}
+    first, second = ladders["KOORUI"].steps
+    markdown = render_comparison_markdown(report)
+
+    assert set(ladders) == {"KOORUI"}  # KTC has one eligible model; the mislabelled one is out
+    assert first.price_delta == Decimal("430.2") and first.refresh_delta == 40
+    assert first.refresh_market_value is not None
+    assert "支架 普通→升降" in first.gains and "电源 外接电源适配器→内置电源" in first.gains
+    assert "HDR400→HDR600" in first.gains
+    assert "页面新写明：氧化物 TFT 背板（响应与均匀性通常更好）" in first.gains
+    assert "亮度 400→350 尼特" in first.losses and "页面未写：硬件低蓝光" in first.losses
+    assert "HDMI 声明 未写→HDMI 2.1" in second.gains and "变为非自营店铺" in second.losses
+    wrong_product = next(p for p in report.products if p.external_id == "4")
+    assert report.products[-1] is wrong_product and len(wrong_product.violations) == 2
+    assert "## 同品牌上下游：加的钱去哪了" in markdown and "**X5Plus**" in markdown
+    assert "不符合（参数表）" in markdown and "- 不符合：参数表屏幕尺寸为 27inch" in markdown
+
+
+def test_ladder_step_without_visible_differences_says_so() -> None:
+    small = listing("3", "KTC 23.8英寸 2K 300Hz", "900")
+    a = listing("1", "KTC 24.5英寸 2K 300Hz", "1000")
+    b = listing("2", "KTC 24.5英寸 2K 300Hz 新版", "1100")
+    specs = {"品牌": "KTC", "屏幕刷新率": "300Hz", "分辨率": "2560*1440", "屏幕尺寸": "24.5英寸"}
+    details = {
+        "3": detail(
+            "3",
+            small.title,
+            {"尺寸": "见包装", **specs, "屏幕尺寸": "23.8英寸", "亮度": "未标注"},
+            brand="KTC",
+            displayed_price=Decimal("900"),
+        ),
+        "1": detail("1", a.title, specs, brand="KTC", displayed_price=Decimal("1000")),
+        "2": detail("2", b.title, specs, brand="KTC", displayed_price=Decimal("1100")),
+    }
+    soft = ladder_request().model_copy(
+        update={
+            "criteria": (
+                *ladder_request().criteria,
+                ShoppingCriterion(key="weight", maximum=Decimal("6000"), unit="g"),
+            )
+        }
+    )
+
+    report = build_comparison(soft, screening(small, a, b), details, maximum_products=3)
+    first, second = report.ladders[0].steps
+
+    assert first.gains == ("尺寸 23.8→24.5 英寸",)
+    assert second.gains == () and second.losses == ()
+    assert "参数表上看不出差别" in render_comparison_markdown(report)
+
+
+def test_unknown_brand_without_declared_brand_is_not_laddered_and_tn_is_not_valued() -> None:
+    tn = listing("1", "某牌 24.5英寸 2K 300Hz TN面板", "700")
+    nameless = listing("2", "无名 24.5英寸 2K 300Hz", "800")
+    details = {
+        "2": detail("2", nameless.title, {"屏幕刷新率": "300Hz"}, displayed_price=Decimal("800")),
+    }
+
+    report = build_comparison(request(), screening(tn, nameless), details, maximum_products=2)
+    by_id = {product.external_id: product for product in report.products}
+
+    assert by_id["1"].residual is None and any("TN" in note for note in by_id["1"].notes)
+    assert by_id["2"].brand_key is None and report.ladders == ()

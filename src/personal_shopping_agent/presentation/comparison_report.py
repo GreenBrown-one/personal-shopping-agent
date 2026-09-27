@@ -5,6 +5,7 @@
 from personal_shopping_agent.presentation.comparison import (
     ComparisonReport,
     HdmiVerdict,
+    LadderStep,
     ProductComparison,
 )
 from personal_shopping_agent.presentation.connectivity import HdmiClaim
@@ -48,6 +49,8 @@ def _hdmi_text(product: ProductComparison) -> str:
 
 
 def _verdict_text(product: ProductComparison) -> str:
+    if product.violations:
+        return "不符合（参数表）"
     if product.hdmi_verdict is not HdmiVerdict.UNKNOWN:
         return str(product.hdmi_verdict)
     if product.hdmi_claim is HdmiClaim.UNKNOWN:
@@ -75,6 +78,31 @@ def _store_text(product: ProductComparison) -> str:
     if product.self_operated is False:
         return _cell(product.seller or "第三方")
     return "未知"
+
+
+def _name(product: ProductComparison) -> str:
+    return _cell(product.model) if product.model else _short(product.title, 20)
+
+
+def _step_text(step: LadderStep) -> str:
+    parts = [
+        f"**{_name(step.lower)}**（¥{step.lower.price}）→ **{_name(step.upper)}**"
+        f"（¥{step.upper.price}）：多花 ¥{step.price_delta}"
+    ]
+    if step.refresh_delta:
+        value = (
+            ""
+            if step.refresh_market_value is None
+            else f"，按市场价约值 ¥{step.refresh_market_value:.0f}"
+        )
+        parts.append(f"原生刷新率 {step.refresh_delta:+d}Hz{value}")
+    if step.gains:
+        parts.append("多了：" + "、".join(step.gains))
+    if step.losses:
+        parts.append("少了：" + "、".join(step.losses))
+    if not step.gains and not step.losses and not step.refresh_delta:
+        parts.append("参数表上看不出差别，差价可能来自品牌溢价或未披露的配置")
+    return "；".join(parts)
 
 
 def render_comparison_markdown(report: ComparisonReport) -> str:
@@ -117,10 +145,19 @@ def render_comparison_markdown(report: ComparisonReport) -> str:
                 f"- 背后公司：{product.brand.company}，{product.brand.relation}"
                 f"（来源：[{product.brand.source_title}]({product.brand.source_url})）"
             )
+        lines += [f"- 不符合：{_cell(violation)}" for violation in product.violations]
         lines += [f"- 注意：{_cell(note)}" for note in product.notes]
         if product.hdmi_verdict is HdmiVerdict.DEPENDS:
             lines.append("- 能否跑满取决于你电脑 HDMI 口的带宽，提供电脑型号后可给出确定结论")
         lines.append("")
+    if report.ladders:
+        lines += ["## 同品牌上下游：加的钱去哪了", ""]
+        for ladder in report.ladders:
+            company = "" if ladder.company is None else f"（{ladder.company}）"
+            lines.append(f"### {_cell(ladder.brand)}{company}")
+            lines.append("")
+            lines += [f"- {_step_text(step)}" for step in ladder.steps]
+            lines.append("")
     lines += ["## 方法与局限", ""]
     if model is None:
         lines.append("- 市场估值：可比样本不足，未估值。")

@@ -37,6 +37,9 @@ MAXIMUM_LIVE_DETAIL_PAGES = 10
 class PageSource(Protocol):
     """Where pages come from: saved files or a live, budgeted browser."""
 
+    # Whether reading beyond the leading candidates is free (saved files, no network).
+    reads_are_free: bool
+
     def available(self, url: str) -> bool: ...
 
     async def open(self, url: str) -> CollectedPage: ...
@@ -44,6 +47,8 @@ class PageSource(Protocol):
 
 class SavedPageSource:
     """Pages the user saved; nothing is fetched."""
+
+    reads_are_free = True
 
     def __init__(self, inbox: Path) -> None:
         self._collector = SavedPageCollector(inbox, jd_page_key)
@@ -61,6 +66,8 @@ class LivePageCollector(Protocol):
 
 class LivePageSource:
     """Pages loaded now by the budgeted collector; restrictions pause automatic collection."""
+
+    reads_are_free = False
 
     def __init__(self, collector: LivePageCollector, budget: DailyPageBudget) -> None:
         self._collector = collector
@@ -91,7 +98,13 @@ async def read_pages(
     screening = screen_candidates(request, results)
     details: dict[str, PlatformProductDetail] = {}
     adapter = JDDetailAdapter()
-    for item in screening.shortlisted[:maximum_products]:
+    # Saved pages cost nothing to read, so every saved shortlisted detail page is used to let the
+    # comparison show same-brand siblings and catch mislabelled listings; live collection stays
+    # within the budgeted leading candidates.
+    readable = (
+        screening.shortlisted if source.reads_are_free else screening.shortlisted[:maximum_products]
+    )
+    for item in readable:
         url = str(item.candidate.product_url)
         if not source.available(url):
             continue
