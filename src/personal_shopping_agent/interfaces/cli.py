@@ -47,9 +47,15 @@ from personal_shopping_agent.infrastructure.storage import (
     require_current_database,
     upgrade_database,
 )
-from personal_shopping_agent.interfaces.compare import build_comparison_report
+from personal_shopping_agent.interfaces.compare import (
+    MAXIMUM_LIVE_DETAIL_PAGES,
+    LivePageSource,
+    build_comparison_report,
+    build_live_comparison_report,
+)
 from personal_shopping_agent.interfaces.composition import (
     create_benchmark_policy,
+    create_jd_collection_policy,
     create_jd_sign_in_policy,
 )
 from personal_shopping_agent.interfaces.health import health_check
@@ -62,6 +68,7 @@ from personal_shopping_agent.interfaces.host_config import (
     install_claude_desktop_server,
 )
 from personal_shopping_agent.interfaces.shortlist import build_shortlist
+from personal_shopping_agent.presentation.comparison import ComparisonReport
 from personal_shopping_agent.presentation.comparison_report import render_comparison_markdown
 from personal_shopping_agent.presentation.connectivity import HdmiLink
 from personal_shopping_agent.sourcing.benchmarks import (
@@ -75,10 +82,16 @@ from personal_shopping_agent.sourcing.browser import (
     BrowserManagerSettings,
     ControlledPageCollector,
     NavigationPolicyError,
+    PageAccessSettings,
     StatusPageCollector,
 )
+from personal_shopping_agent.sourcing.browser.budget import (
+    DEFAULT_DAILY_PAGE_LIMIT,
+    BudgetedCollector,
+    DailyPageBudget,
+)
 from personal_shopping_agent.sourcing.discovery import PlatformAccessRestrictedError
-from personal_shopping_agent.sourcing.platforms.jd import JD_SIGN_IN_URL
+from personal_shopping_agent.sourcing.platforms.jd import JD_ITEM_HOST, JD_SIGN_IN_URL
 from personal_shopping_agent.sourcing.platforms.socpk import (
     SOCPK_OVERALL_URL,
     BenchmarkPageParseError,
@@ -110,6 +123,16 @@ class BenchmarkBrowser(StatusPageCollector, Protocol):
     async def close(self) -> None: ...
 
 
+class LiveBrowser(BenchmarkBrowser, Protocol):
+    """The budgeted live collector's browser: a status-aware collector with a lifecycle."""
+
+
+CHROME_PROFILE_DIRECTORY = Path("data/browser-profiles/chrome-jd")
+LIVE_BUDGET_FILE = Path("data/collection-budget.json")
+# Serial, at least 3 s between pages on the same host (DESIGN 7.1.3).
+LIVE_ACCESS_SETTINGS = PageAccessSettings()
+
+
 def create_benchmark_browser() -> BenchmarkBrowser:
     """A headless browser with its own profile, separate from any signed-in shop profile."""
 
@@ -122,10 +145,30 @@ def create_benchmark_browser() -> BenchmarkBrowser:
     )
 
 
-def create_sign_in_browser() -> SignInBrowser:
+def create_sign_in_browser(*, chrome: bool = False) -> SignInBrowser:
     return BrowserManager(
         create_jd_sign_in_policy(),
-        settings=BrowserManagerSettings(headless=False),
+        settings=BrowserManagerSettings(
+            profile_directory=CHROME_PROFILE_DIRECTORY
+            if chrome
+            else BrowserManagerSettings().profile_directory,
+            headless=False,
+            channel="chrome" if chrome else None,
+        ),
+    )
+
+
+def create_live_browser() -> LiveBrowser:
+    """Dedicated local Chrome profile, visible window, detail pages scrolled once."""
+
+    return BrowserManager(
+        create_jd_collection_policy(),
+        settings=BrowserManagerSettings(
+            profile_directory=CHROME_PROFILE_DIRECTORY,
+            headless=False,
+            channel="chrome",
+            scroll_hosts=frozenset({JD_ITEM_HOST}),
+        ),
     )
 
 
@@ -215,11 +258,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help="your computer's HDMI output capability; omit to see best and worst cases",
     )
     compare_parser.add_argument("--max-products", type=int, default=8)
+    compare_parser.add_argument(
+        "--live",
+        action="store_true",
+        help="collect now with the dedicated local Chrome profile (visible window, "
+        f"at most {DEFAULT_DAILY_PAGE_LIMIT} pages a day); sign in first with `login jd --chrome`",
+    )
     login_parser = commands.add_parser(
         "login",
         help="sign in yourself in a visible browser using the dedicated local profile",
     )
     login_parser.add_argument("platform", choices=("jd",))
+    login_parser.add_argument(
+        "--chrome",
+        action="store_true",
+        help="sign in to the dedicated local Chrome profile used by `compare --live`",
+    )
     shortlist_parser = commands.add_parser(
         "shortlist",
         help="screen saved search pages for a structured request with multi-query recall",
@@ -677,10 +731,29 @@ def _load_request(path: str, *, command: str) -> ShoppingRequest | None:
         return None
 
 
+async def _live_compare(
+    request: ShoppingRequest,
+    source: HdmiLink | None,
+    maximum_products: int,
+    browser_factory: Callable[[], LiveBrowser],
+) -> ComparisonReport | None:
+    browser = browser_factory()
+    budget = DailyPageBudget(LIVE_BUDGET_FILE)
+    await browser.start()
+    try:
+        pages = LivePageSource(BudgetedCollector(ControlledPageCollector(browser), budget), budget)
+        return await build_live_comparison_report(
+            request, pages, source=source, maximum_products=maximum_products
+        )
+    finally:
+        await browser.close()
+
+
 def _run_compare(
     namespace: argparse.Namespace,
     *,
     environment: Mapping[str, str] | None,
+    live_browser_factory: Callable[[], LiveBrowser],
 ) -> int:
     request = _load_request(cast(str, namespace.request), command="compare")
     if request is None:
@@ -693,13 +766,32 @@ def _run_compare(
         return 2
     source_value = cast(str | None, namespace.source_hdmi)
     inbox = Path(cast(str | None, namespace.inbox) or inbox_directory_from_environment(environment))
-    try:
-        report = build_comparison_report(
-            request,
-            inbox,
-            source=None if source_value is None else HdmiLink(source_value),
-            maximum_products=maximum_products,
+    source = None if source_value is None else HdmiLink(source_value)
+    live = cast(bool, namespace.live)
+    if live and maximum_products > MAXIMUM_LIVE_DETAIL_PAGES:
+        _emit_data_error(
+            "invalid_max_products",
+            f"--live opens at most {MAXIMUM_LIVE_DETAIL_PAGES} detail pages.",
+            command="compare",
         )
+        return 2
+    try:
+        if live:
+            report = asyncio.run(
+                _live_compare(request, source, maximum_products, live_browser_factory)
+            )
+        else:
+            report = build_comparison_report(
+                request, inbox, source=source, maximum_products=maximum_products
+            )
+    except (BrowserManagerError, NavigationPolicyError) as error:
+        _emit_data_error(
+            getattr(error, "code", "browser_unavailable"),
+            "Automatic collection stopped: the dedicated Chrome profile could not open JD "
+            "normally. Run `login jd --chrome`, or save the pages yourself.",
+            command="compare",
+        )
+        return 2
     except PlatformAccessRestrictedError as error:
         _emit_data_error(error.code, str(error), command="compare")
         return 2
@@ -773,10 +865,16 @@ def main(
     sign_in_browser_factory: Callable[[], SignInBrowser] = create_sign_in_browser,
     wait_for_user: Callable[[], None] = wait_for_enter,
     benchmark_browser_factory: Callable[[], BenchmarkBrowser] = create_benchmark_browser,
+    live_browser_factory: Callable[[], LiveBrowser] | None = None,
+    chrome_sign_in_browser_factory: Callable[[], SignInBrowser] | None = None,
 ) -> int:
     """Execute one non-interactive command and return a process exit code."""
 
     namespace = _build_parser().parse_args(list(argv) if argv is not None else None)
+    live_browser_factory = live_browser_factory or create_live_browser
+    chrome_sign_in_browser_factory = chrome_sign_in_browser_factory or (
+        lambda: create_sign_in_browser(chrome=True)
+    )
     command_name = cast(str, namespace.command)
     if command_name == "health":
         health = health_check()
@@ -809,7 +907,9 @@ def main(
         )
 
     if command_name == "compare":
-        return _run_compare(namespace, environment=environment)
+        return _run_compare(
+            namespace, environment=environment, live_browser_factory=live_browser_factory
+        )
 
     if command_name == "shortlist":
         return _run_shortlist(namespace, environment=environment)
@@ -817,7 +917,9 @@ def main(
     if command_name == "login":
         return _run_login(
             namespace,
-            browser_factory=sign_in_browser_factory,
+            browser_factory=chrome_sign_in_browser_factory
+            if cast(bool, namespace.chrome)
+            else sign_in_browser_factory,
             wait_for_user=wait_for_user,
         )
 

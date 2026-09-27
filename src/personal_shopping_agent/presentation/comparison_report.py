@@ -129,6 +129,16 @@ def render_comparison_markdown(report: ComparisonReport) -> str:
         "HDMI 2.0 约到 2K 144Hz，2K 300Hz 需要 40Gbps 以上的 HDMI 2.1。",
         "- 价格为采集时展示价，可能含补贴或活动条件，下单前以页面为准。",
     ]
+    pending = [product for product in report.products if product.to_verify]
+    if pending:
+        lines += ["", "## 待官网核实", ""]
+        for product in pending:
+            site = (
+                "品牌官网未收录，需手动查找"
+                if product.brand is None or product.brand.official_site is None
+                else product.brand.official_site
+            )
+            lines.append(f"- {_short(product.title)}：{'、'.join(product.to_verify)}（{site}）")
     if report.missing_details:
         lines += ["", "## 未读取的详情页", ""]
         lines += [f"- {url}" for url in report.missing_details]

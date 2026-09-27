@@ -67,14 +67,17 @@ def test_2026_layout_is_detected_and_read_through_translation_wrappers() -> None
     ]
 
 
-def test_adapter_maps_2026_page_with_conditional_subsidy_price() -> None:
+def test_adapter_maps_2026_page_with_subsidy_as_final_price() -> None:
     detail = JDDetailAdapter().parse_detail(candidate(), Page())
+    coupon = JDDetailAdapter().parse_detail(candidate(), Page(HTML.replace("政府补贴价", "券后价")))
+
+    assert coupon.conditional_price == Decimal("1195.2") and coupon.displayed_price is None
 
     assert detail.title.endswith("大师25M3 黑")
     assert (detail.brand, detail.model) == ("KTC", "大师25M3")
     assert detail.store_type is StoreType.PLATFORM_SELF_OPERATED
-    assert detail.displayed_price is None
-    assert detail.conditional_price == Decimal("1195.2")
+    assert detail.displayed_price == Decimal("1195.2")
+    assert detail.conditional_price is None
     assert detail.list_price == Decimal("1333")
     assert detail.promotion_conditions == ("政府补贴价",)
     assert detail.selected_variant == '颜色/屏幕尺寸:24.5" 320Hz 升降旋转 硬件护眼'

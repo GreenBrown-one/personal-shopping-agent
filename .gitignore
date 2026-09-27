@@ -30,3 +30,6 @@ reports/
 screenshots/
 playwright/.auth/
 data/inbox/
+# Local automatic-collection ledger and generated comparison reports
+data/collection-budget.json
+data/compare_*.md

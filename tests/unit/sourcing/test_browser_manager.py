@@ -80,8 +80,20 @@ class FakeRoute:
         self.continued = True
 
 
+class FakeMouse:
+    def __init__(self) -> None:
+        self.wheels: list[tuple[int, int]] = []
+        self.error: PlaywrightError | None = None
+
+    async def wheel(self, delta_x: int, delta_y: int) -> None:
+        if self.error is not None:
+            raise self.error
+        self.wheels.append((delta_x, delta_y))
+
+
 class FakePage:
     def __init__(self) -> None:
+        self.mouse = FakeMouse()
         self.url = "https://shop.example/products"
         self.html = "<html><body>safe fixture</body></html>"
         self.page_title = "Fixture title"
@@ -185,6 +197,8 @@ def make_manager(
     has_existing_page: bool = True,
     maximum_html_bytes: int = 2_000_000,
     settle_timeout_ms: int = 500,
+    channel: str | None = None,
+    scroll_hosts: frozenset[str] = frozenset(),
 ) -> tuple[BrowserManager, FakePage, FakeContext, FakeChromium, FakePlaywright]:
     page = FakePage()
     context = FakeContext(page, has_existing_page=has_existing_page)
@@ -199,6 +213,9 @@ def make_manager(
         navigation_timeout_ms=1_234,
         settle_timeout_ms=settle_timeout_ms,
         maximum_html_bytes=maximum_html_bytes,
+        channel=channel,
+        scroll_hosts=scroll_hosts,
+        scroll_steps=2,
     )
     policy = NavigationPolicy(
         {"shop.example"},
@@ -632,3 +649,58 @@ def test_script_redirect_to_sign_in_after_load_is_not_masked_by_the_error_page(
         await manager.close()
 
     run(scenario())
+
+
+def test_settings_bound_channel_and_scrolling() -> None:
+    with pytest.raises(ValueError, match="channel"):
+        BrowserManagerSettings(channel="firefox")
+    for steps, pixels in ((0, 800), (21, 800), (6, 0), (6, 5_001)):
+        with pytest.raises(ValueError, match="scroll"):
+            BrowserManagerSettings(scroll_steps=steps, scroll_step_pixels=pixels)
+
+
+def test_chrome_channel_launch_and_single_scroll_on_listed_hosts(tmp_path: Path) -> None:
+    manager, page, _context, chromium, _playwright = make_manager(
+        tmp_path, channel="chrome", scroll_hosts=frozenset({"shop.example"})
+    )
+
+    async def scenario() -> None:
+        async with manager:
+            await manager.open("https://shop.example/products")
+            page.mouse.error = PlaywrightError("detached")
+            await manager.open("https://shop.example/products")
+
+    run(scenario())
+
+    assert chromium.launch_options["channel"] == "chrome"
+    assert page.mouse.wheels == [(0, 800), (0, 800)]
+    assert len(page.settle_calls) == 3  # the failed second scroll skips its settle wait
+
+
+def test_pages_outside_scroll_hosts_are_not_scrolled(tmp_path: Path) -> None:
+    manager, page, _context, chromium, _playwright = make_manager(
+        tmp_path, settle_timeout_ms=0, scroll_hosts=frozenset({"other.example"})
+    )
+
+    async def scenario() -> None:
+        async with manager:
+            await manager.open("https://shop.example/products")
+
+    run(scenario())
+
+    assert "channel" not in chromium.launch_options
+    assert page.mouse.wheels == []
+
+
+def test_scroll_without_settle_window(tmp_path: Path) -> None:
+    manager, page, _context, _chromium, _playwright = make_manager(
+        tmp_path, settle_timeout_ms=0, scroll_hosts=frozenset({"shop.example"})
+    )
+
+    async def scenario() -> None:
+        async with manager:
+            await manager.open("https://shop.example/products")
+
+    run(scenario())
+
+    assert page.mouse.wheels == [(0, 800), (0, 800)] and page.settle_calls == []

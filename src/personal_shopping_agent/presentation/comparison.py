@@ -95,6 +95,7 @@ class ProductComparison:
     detail_read: bool
     in_stock: bool | None
     notes: tuple[str, ...]
+    to_verify: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,12 +222,12 @@ def _compare_one(
     )
 
     if detail is not None:
-        price = detail.conditional_price or detail.displayed_price or detail.list_price
+        price = detail.displayed_price or detail.conditional_price or detail.list_price
         label = detail.promotion_conditions[0] if detail.promotion_conditions else None
         self_operated: bool | None = detail.store_type is StoreType.PLATFORM_SELF_OPERATED
         seller = detail.seller_name
-        if label is not None:
-            notes.append(f"到手价为“{label}”，需满足资格才能拿到")
+        if detail.displayed_price is None and detail.conditional_price is not None:
+            notes.append(f"到手价为“{label or '活动价'}”，需满足条件才能拿到")
     else:
         price, label, seller = candidate.displayed_price, None, candidate.seller_name
         self_operated = None if seller is None else "京东自营" in seller
@@ -247,6 +248,17 @@ def _compare_one(
     brand = brand_background(detail.brand if detail is not None else None, title)
     if brand is None:
         notes.append("品牌背后公司未核实")
+
+    to_verify: list[str] = []
+    if claim is not HdmiClaim.FULL_21:
+        to_verify.append("HDMI 版本与带宽（是否 40/48Gbps，HDMI 下能否跑满原生刷新率）")
+    if native_source is not FactSource.SPECIFICATION:
+        to_verify.append("原生刷新率")
+    elif title_refresh is not None and title_refresh != spec_refresh:
+        to_verify.append("原生刷新率（标题与参数表不一致）")
+    for key, label_name in (("支架底座", "支架调节"), ("亮度", "亮度")):
+        if _spec(detail, key) is None:
+            to_verify.append(label_name)
 
     return ProductComparison(
         external_id=candidate.external_id,
@@ -275,6 +287,7 @@ def _compare_one(
         detail_read=detail is not None,
         in_stock=None if detail is None else detail.in_stock,
         notes=tuple(notes),
+        to_verify=tuple(to_verify),
     )
 
 

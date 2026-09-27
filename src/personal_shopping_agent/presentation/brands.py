@@ -16,6 +16,7 @@ class BrandBackground:
     relation: str
     source_title: str
     source_url: str
+    official_site: str | None = None
 
 
 BRAND_BACKGROUNDS = (
@@ -25,6 +26,7 @@ BRAND_BACKGROUNDS = (
         "自有品牌；1995 年起从事显示终端研发制造",
         "康冠科技官网：康冠品牌的力量",
         "https://www.ktc.cn/press/1758.html",
+        "https://www.ktc.cn/",
     ),
     BrandBackground(
         ("KOORUI", "科睿"),
@@ -32,6 +34,7 @@ BRAND_BACKGROUNDS = (
         "惠科旗下子品牌，与 HKC 共用生产线和技术资源",
         "中关村在线：KOORUI科睿和HKC系兄弟品牌",
         "https://news.zol.com.cn/922/9221324.html",
+        "https://cn.koorui.net/",
     ),
     BrandBackground(
         ("HKC",),
@@ -46,6 +49,7 @@ BRAND_BACKGROUNDS = (
         "飞利浦显示器品牌授权给冠捷在全球与中国销售；冠捷同时拥有 AOC",
         "冠捷科技公司简介",
         "https://www.tpv-tech.com/profile.html",
+        "https://www.philips.com.cn/",
     ),
     BrandBackground(
         ("AOC",),
@@ -60,6 +64,7 @@ BRAND_BACKGROUNDS = (
         "彩迅集团旗下电竞显示器品牌，国内市场较新；品牌宣传屏幕 5 年质保（需按型号向客服确认）",
         "太平洋科技：AMZFAST 品牌介绍",
         "https://diy.pconline.com.cn/1909/19095233.html",
+        "https://www.amzfast.com/zh-cn",
     ),
 )
 

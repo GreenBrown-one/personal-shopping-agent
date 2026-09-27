@@ -33,6 +33,7 @@ _RESTRICTION_MARKERS = ("请输入验证码", "安全验证", "访问过于频�
 _OFF_SHELF_MARKERS = ("该商品已下柜", "商品已下架")
 # 2026 item pages replace the delivery estimate with this notice when the SKU cannot be bought.
 _SOLD_OUT_MARKERS = ("此商品暂时售完",)
+_FINAL_PRICE_LABELS = ("政府补贴",)
 
 
 @dataclass(slots=True)
@@ -327,9 +328,12 @@ class JDDetailAdapter:
             else None
         )
         headline = _parse_price([parsed.displayed_price or ""])
-        # A labelled headline price ("政府补贴价", "券后价") depends on eligibility, so it is
-        # kept as conditional rather than presented as the unconditional displayed price.
-        conditional = parsed.price_label is not None
+        # The government-subsidy price is the price actually paid (project owner's rule, DESIGN
+        # 7.1.2); other labelled headline prices ("券后价", "PLUS价") depend on eligibility and
+        # stay conditional rather than being presented as the displayed price.
+        conditional = parsed.price_label is not None and not any(
+            marker in parsed.price_label for marker in _FINAL_PRICE_LABELS
+        )
         return PlatformProductDetail.model_validate(
             {
                 "platform": self.platform,

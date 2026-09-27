@@ -129,7 +129,7 @@ def test_comparison_prefers_specification_facts_and_explains_every_gap() -> None
                 "品牌": "KTC",
             },
             brand="KTC",
-            conditional_price=Decimal("1195.2"),
+            displayed_price=Decimal("1195.2"),
             promotion_conditions=("政府补贴价",),
             seller_name="KTC京东自营旗舰店",
             store_type=StoreType.PLATFORM_SELF_OPERATED,
@@ -138,7 +138,8 @@ def test_comparison_prefers_specification_facts_and_explains_every_gap() -> None
             "3",
             "科睿 24.5英寸 2K300Hz 超频320Hz",
             {"屏幕刷新率": "320Hz", "接口": "HDMI 2.1 x2", "面板": "Mini LED"},
-            displayed_price=Decimal("1289.7"),
+            conditional_price=Decimal("1289.7"),
+            promotion_conditions=("券后价",),
             seller_name="科睿专卖店",
             stock_status="无货",
             in_stock=False,
@@ -161,6 +162,8 @@ def test_comparison_prefers_specification_facts_and_explains_every_gap() -> None
 
     koorui = by_id["3"]
     assert koorui.mini_led and koorui.in_stock is False and koorui.self_operated is False
+    assert any("券后价" in note and "需满足条件" in note for note in koorui.notes)
+    assert not any("需满足条件" in note for note in ktc.notes)
     assert any("需向客服确认" in note for note in koorui.notes)
     assert report.products[-1].external_id == "3"
 
@@ -178,6 +181,10 @@ def test_comparison_prefers_specification_facts_and_explains_every_gap() -> None
     assert "## 未读取的详情页" in markdown and "24寸 2K 高刷 显示器" in markdown
     assert "¥1195.2（政府补贴价）" in markdown and "科睿专卖店" in markdown
     assert "（样本中无 MiniLED）" in markdown
+    assert "## 待官网核实" in markdown
+    assert ktc.to_verify == ("原生刷新率（标题与参数表不一致）", "亮度")
+    assert "HDMI 版本与带宽（是否 40/48Gbps，HDMI 下能否跑满原生刷新率）" in by_id["2"].to_verify
+    assert "https://www.ktc.cn/" in markdown and "品牌官网未收录" in markdown
 
 
 def test_verdicts_follow_a_known_source_and_missing_requirements() -> None:
@@ -268,3 +275,25 @@ def test_market_sample_leaves_out_other_segments() -> None:
     sample = market_sample(request(), screened)
 
     assert [(item.price, item.refresh_hz) for item in sample] == [(999.0, 300.0)]
+
+
+def test_fully_documented_product_needs_no_official_check() -> None:
+    complete = listing("1", "KTC 24.5英寸 2K 300Hz 满血HDMI2.1", "1100")
+    details = {
+        "1": detail(
+            "1",
+            "KTC 24.5英寸 2K 300Hz 满血HDMI2.1",
+            {
+                "屏幕刷新率": "300Hz",
+                "分辨率": "2560*1440",
+                "支架底座": "旋转升降",
+                "亮度": "400cd/㎡",
+            },
+            displayed_price=Decimal("1100"),
+        )
+    }
+
+    report = build_comparison(request(), screening(complete), details, maximum_products=1)
+
+    assert report.products[0].to_verify == ()
+    assert "待官网核实" not in render_comparison_markdown(report)

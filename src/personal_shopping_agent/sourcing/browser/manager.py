@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Protocol
+from typing import Any, Protocol
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.async_api import (
@@ -67,6 +68,13 @@ class BrowserManagerSettings:
     navigation_timeout_ms: int = 20_000
     settle_timeout_ms: int = 5_000
     maximum_html_bytes: int = 2_000_000
+    # "chrome" launches the locally installed Google Chrome instead of bundled Chromium.
+    channel: str | None = None
+    # Pages on these hosts are scrolled down once (one continuous downward scroll made of a few
+    # wheel steps) so lazily rendered sections load; nothing is clicked.
+    scroll_hosts: frozenset[str] = frozenset()
+    scroll_steps: int = 6
+    scroll_step_pixels: int = 800
 
     def __post_init__(self) -> None:
         if self.navigation_timeout_ms < 1:
@@ -75,6 +83,10 @@ class BrowserManagerSettings:
             raise ValueError("settle_timeout_ms must be between 0 and 30000")
         if self.maximum_html_bytes < 1:
             raise ValueError("maximum_html_bytes must be positive")
+        if self.channel not in (None, "chrome"):
+            raise ValueError("channel must be None or 'chrome'")
+        if not 1 <= self.scroll_steps <= 20 or not 1 <= self.scroll_step_pixels <= 5_000:
+            raise ValueError("scroll steps and pixels must stay within bounded limits")
 
 
 class PlaywrightStarter(Protocol):
@@ -142,11 +154,14 @@ class BrowserManager:
         manager = self._playwright_factory()
         playwright = await manager.start()
         try:
-            context = await playwright.chromium.launch_persistent_context(
-                user_data_dir=str(self._settings.profile_directory),
-                headless=self._settings.headless,
-                accept_downloads=False,
-            )
+            options: dict[str, Any] = {
+                "user_data_dir": str(self._settings.profile_directory),
+                "headless": self._settings.headless,
+                "accept_downloads": False,
+            }
+            if self._settings.channel is not None:
+                options["channel"] = self._settings.channel
+            context = await playwright.chromium.launch_persistent_context(**options)
         except PlaywrightError as error:
             await playwright.stop()
             raise BrowserManagerError(
@@ -202,6 +217,8 @@ class BrowserManager:
                     await page.wait_for_load_state(
                         "networkidle", timeout=self._settings.settle_timeout_ms
                     )
+            if (urlsplit(page.url).hostname or "").lower() in self._settings.scroll_hosts:
+                await self._scroll_once(page)
             if self._last_violation is not None:
                 # A script-driven top-level redirect (e.g. to a sign-in page) was blocked after
                 # the first document loaded; the page now shows a browser error document whose
@@ -248,6 +265,16 @@ class BrowserManager:
                     "screenshot_path": screenshot_path,
                 }
             )
+
+    async def _scroll_once(self, page: Page) -> None:
+        with suppress(PlaywrightError):
+            for _ in range(self._settings.scroll_steps):
+                await page.mouse.wheel(0, self._settings.scroll_step_pixels)
+                await asyncio.sleep(0.2)
+            if self._settings.settle_timeout_ms:
+                await page.wait_for_load_state(
+                    "networkidle", timeout=self._settings.settle_timeout_ms
+                )
 
     async def _guard_route(self, route: Route, request: Request) -> None:
         main_frame = _is_main_frame_navigation(request)
