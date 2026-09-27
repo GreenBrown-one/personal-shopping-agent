@@ -36,6 +36,20 @@ from personal_shopping_agent.sourcing.details import PlatformProductDetail
 from personal_shopping_agent.sourcing.recall import RecallScreening, ScreenedCandidate
 
 _MINI_LED = re.compile(r"mini\s*-?\s*led", re.IGNORECASE)
+# Screen and comfort features worth surfacing when a listing states them explicitly.
+_FEATURES = (
+    (re.compile(r"氧化物"), "氧化物 TFT 背板（响应与均匀性通常更好）"),
+    (re.compile(r"(?:qd|量子点)\s*-?\s*mini\s*-?\s*led", re.IGNORECASE), "QD-Mini LED 背光"),
+    (re.compile(r"(\d{3,4})\s*分区"), "{0} 分区背光"),
+    (re.compile(r"hdr\s*(\d{3,4})", re.IGNORECASE), "HDR{0}"),
+    (re.compile(r"10\s*-?\s*bit", re.IGNORECASE), "10bit 色深"),
+    (re.compile(r"(\d{2,3})\s*%\s*(?:dci\s*-?\s*)?p3", re.IGNORECASE), "{0}% DCI-P3 色域"),
+    (re.compile(r"出厂校[色准]"), "出厂校色"),
+    (re.compile(r"硬件(?:低蓝光|护眼)"), "硬件低蓝光"),
+    (re.compile(r"dc\s*调光", re.IGNORECASE), "DC 调光"),
+    (re.compile(r"双侧入光"), "双侧入光背光"),
+    (re.compile(r"遮光板"), "遮光板"),
+)
 _TN_PANEL = re.compile(r"(?<![a-z])tn(?![a-z])|fast\s*tn", re.IGNORECASE)
 _GRID = re.compile(r"(\d{3,4})\s*[x\u00d7*\uff0a]\s*(\d{3,4})")
 _WIDTH_FOR_LINES = {1080: 1920, 1440: 2560, 2160: 3840}
@@ -66,9 +80,6 @@ class HdmiVerdict(StrEnum):
     UNKNOWN = "未知"
 
 
-_VERDICT_ORDER = (HdmiVerdict.YES, HdmiVerdict.DEPENDS, HdmiVerdict.UNKNOWN, HdmiVerdict.NO)
-
-
 @dataclass(frozen=True, slots=True)
 class ProductComparison:
     """One product's comparable, sourced facts and derived judgements."""
@@ -96,6 +107,7 @@ class ProductComparison:
     in_stock: bool | None
     notes: tuple[str, ...]
     to_verify: tuple[str, ...]
+    features: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +261,14 @@ def _compare_one(
     if brand is None:
         notes.append("品牌背后公司未核实")
 
+    feature_text = " ".join(
+        part for part in (title, _spec(detail, "特性") or "", _spec(detail, "HDR") or "") if part
+    )
+    features: list[str] = []
+    for pattern, template in _FEATURES:
+        match = pattern.search(feature_text)
+        if match is not None:
+            features.append(template.format(*match.groups()))
     to_verify: list[str] = []
     if claim is not HdmiClaim.FULL_21:
         to_verify.append("HDMI 版本与带宽（是否 40/48Gbps，HDMI 下能否跑满原生刷新率）")
@@ -288,6 +308,7 @@ def _compare_one(
         in_stock=None if detail is None else detail.in_stock,
         notes=tuple(notes),
         to_verify=tuple(to_verify),
+        features=tuple(features),
     )
 
 
@@ -318,11 +339,19 @@ def build_comparison(
         for item in leading
     ]
 
-    def order(product: ProductComparison) -> tuple[bool, int, float, Decimal]:
+    def order(
+        product: ProductComparison,
+    ) -> tuple[bool, bool, bool, bool, float, bool, Decimal]:
+        # Only facts that rule a product out move it down; a missing fact ("unknown") is a
+        # tie-breaker, not a penalty that outweighs price and value. Products whose detail page
+        # was not read come after read ones: their price and stock are unverified search data.
         return (
             product.in_stock is False,
-            _VERDICT_ORDER.index(product.hdmi_verdict),
+            not product.detail_read,
+            product.hdmi_verdict is HdmiVerdict.NO,
+            product.hdmi_verdict is HdmiVerdict.DEPENDS and product.hdmi_claim is HdmiClaim.HDMI_20,
             float("inf") if product.residual is None else product.residual,
+            product.hdmi_verdict is HdmiVerdict.UNKNOWN,
             Decimal("Infinity") if product.price is None else product.price,
         )
 

@@ -297,3 +297,41 @@ def test_fully_documented_product_needs_no_official_check() -> None:
 
     assert report.products[0].to_verify == ()
     assert "待官网核实" not in render_comparison_markdown(report)
+
+
+def test_missing_facts_break_ties_but_do_not_outrank_value() -> None:
+    # Both detail pages read; the one whose page never states an HDMI version is cheaper for
+    # what it offers, so it ranks first despite the unknown HDMI verdict.
+    unknown_hdmi = listing("1", "科睿 24.5英寸 2K 300Hz 氧化物技术 HDR400 10bit", "900")
+    bare_hdmi = listing("2", "某牌 24.5英寸 2K 300Hz HDMI2.1", "1250")
+    unread = listing("3", "未读 24.5英寸 2K 300Hz HDMI2.1", "800")
+    no_lines = listing("4", "某牌 300Hz HDMI2.1 显示器", "1000")
+    specs = {"屏幕刷新率": "300Hz", "分辨率": "2560*1440", "特性": "硬件低蓝光 DC调光"}
+    details = {
+        "1": detail("1", unknown_hdmi.title, specs, displayed_price=Decimal("900")),
+        "2": detail("2", bare_hdmi.title, specs, displayed_price=Decimal("1250")),
+        "4": detail("4", no_lines.title, {}, displayed_price=Decimal("1000")),
+    }
+
+    report = build_comparison(
+        request(),
+        screening(unknown_hdmi, bare_hdmi, unread, no_lines),
+        details,
+        maximum_products=20,
+    )
+    ranked = [product.external_id for product in report.products]
+    markdown = render_comparison_markdown(report)
+
+    assert ranked.index("1") < ranked.index("2")
+    assert ranked.index("2") < ranked.index("3")  # unread detail page comes after read ones
+    first = next(product for product in report.products if product.external_id == "1")
+    assert first.features == (
+        "氧化物 TFT 背板（响应与均匀性通常更好）",
+        "HDR400",
+        "10bit 色深",
+        "硬件低蓝光",
+        "DC 调光",
+    )
+    assert "未知（页面未写 HDMI 版本，不代表不支持）" in markdown
+    assert "未知（缺少分辨率或刷新率）" in markdown
+    assert "- 特点（页面明示）：氧化物 TFT 背板" in markdown

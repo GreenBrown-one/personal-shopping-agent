@@ -47,6 +47,14 @@ def _hdmi_text(product: ProductComparison) -> str:
     return f"{high}Hz" if low == high else f"{low}–{high}Hz"
 
 
+def _verdict_text(product: ProductComparison) -> str:
+    if product.hdmi_verdict is not HdmiVerdict.UNKNOWN:
+        return str(product.hdmi_verdict)
+    if product.hdmi_claim is HdmiClaim.UNKNOWN:
+        return "未知（页面未写 HDMI 版本，不代表不支持）"
+    return "未知（缺少分辨率或刷新率）"
+
+
 def _refresh_text(product: ProductComparison) -> str:
     if product.native_refresh is None:
         return "未知"
@@ -93,12 +101,14 @@ def render_comparison_markdown(report: ComparisonReport) -> str:
         lines.append(
             f"| {index} | {_short(product.title)} | {_price_text(product)} | "
             f"{_refresh_text(product)} | {_CLAIM_TEXT[product.hdmi_claim]} | "
-            f"{_hdmi_text(product)} | {product.hdmi_verdict} | "
+            f"{_hdmi_text(product)} | {_verdict_text(product)} | "
             f"{_value_text(product, residual_sd)} | {_store_text(product)} | {company} |"
         )
     lines += ["", "## 逐款说明", ""]
     for index, product in enumerate(report.products, start=1):
         lines += [f"### {index}. {_cell(product.title)}", "", f"- 链接：{product.url}"]
+        if product.features:
+            lines.append(f"- 特点（页面明示）：{'；'.join(product.features)}")
         if product.facts:
             facts = "；".join(f"{name} {_cell(value)}" for name, value in product.facts)
             lines.append(f"- 参数表：{facts}")
