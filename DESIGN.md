@@ -716,8 +716,18 @@ v1.0 先实现京东；闲鱼按 7.2 作为下一个平台，淘宝/天猫或拼
 
 2026 版京东搜索页的结果卡片是脚本驱动的 `div.plugin_goodsCardWrapper[data-sku]`，类名为 CSS Modules
 哈希；解析器只依赖稳定类名与哈希类名前缀（`_goods_title_container_`、`_price_`、`_name_`），标题取
-`span[title]` 全文，商品 URL 由 SKU 推导为 `https://item.jd.com/<SKU>.html`。2026 版详情页同样改版，
-旧详情解析器尚未适配（待办）。
+`span[title]` 全文，商品 URL 由 SKU 推导为 `https://item.jd.com/<SKU>.html`。
+
+2026 版详情页（含 `span.sku-title-name` 即判定为新版，否则走旧解析器）由 `jd_detail_2026` 读取：先把快照
+建成惰性节点树（跳过 script/style/noscript/template，节点数有上限），再按稳定类名及其祖先关系取值，因此
+浏览器插入的 `<font>` 翻译包裹不影响结果。读取：标题 `sku-title-name`；店铺 `top-shop-info .top-name`
+（自营判定沿用店铺名中的“京东自营”）；地区 `jd_area_text_*`；规格取 `highlight-attrs .item`（`.title` 为值、
+`.desc` 为键）与 `attribute .item`（`.label` 为键、`.value` 为值），同名键先到先得；变体取
+`specification-group`，只记录选中项文字及其“无货”状态——新版 DOM 不暴露各选项 SKU，因此不生成
+`variant_options`。价格：`product-price--value` 若带活动标签（如“政府补贴价”），按资格条件价记为
+`conditional_price` 并把标签写入 `promotion_conditions`，否则记为 `displayed_price`；划线价记为
+`list_price`。完整参数表在页面滚动到该区域后才加载，快照中没有时规格只含亮点属性；新版参数表的
+“接口”通常不写 HDMI 版本，版本信息多只出现在标题中。
 
 ### 7.2 闲鱼（计划中，M10）
 

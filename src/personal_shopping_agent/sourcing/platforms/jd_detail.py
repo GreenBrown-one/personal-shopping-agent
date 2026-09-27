@@ -22,6 +22,10 @@ from personal_shopping_agent.sourcing.platforms.jd import (
     JD_PLATFORM,
     normalize_jd_item_url,
 )
+from personal_shopping_agent.sourcing.platforms.jd_detail_2026 import (
+    is_jd_2026_detail,
+    parse_jd_2026_detail,
+)
 
 _PRICE_PATTERN = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
 _FULLWIDTH_COLON = "\uff1a"
@@ -235,6 +239,9 @@ class JDDetailAdapter:
                 "JD requested human verification; automated collection stopped.",
             )
 
+        if is_jd_2026_detail(page.html):
+            return self._parse_2026(candidate, page)
+
         parser = _JDDetailHTMLParser()
         parser.feed(page.html)
         parser.close()
@@ -294,6 +301,54 @@ class JDDetailAdapter:
                 "in_stock": normalize_jd_stock(stock_status, off_shelf=off_shelf),
                 "is_off_shelf": off_shelf,
                 "specifications": specifications,
+            }
+        )
+
+    def _parse_2026(
+        self, candidate: PlatformCandidate, page: CollectedPage
+    ) -> PlatformProductDetail:
+        parsed = parse_jd_2026_detail(page.html)
+        if parsed.title is None:
+            raise PlatformDetailParseError(
+                "detail_title_missing", "The JD detail title could not be parsed."
+            )
+        specifications = list(parsed.specifications)
+        store_type, store_basis = classify_jd_store(parsed.seller, None)
+        selected = next((variant for variant in parsed.variants if variant.selected), None)
+        off_shelf = any(marker in page.html for marker in _OFF_SHELF_MARKERS)
+        stock_status = "无货" if selected is not None and selected.out_of_stock else None
+        headline = _parse_price([parsed.displayed_price or ""])
+        # A labelled headline price ("政府补贴价", "券后价") depends on eligibility, so it is
+        # kept as conditional rather than presented as the unconditional displayed price.
+        conditional = parsed.price_label is not None
+        return PlatformProductDetail.model_validate(
+            {
+                "platform": self.platform,
+                "external_id": candidate.external_id,
+                "title": parsed.title,
+                "product_url": str(page.final_url),
+                "captured_at": page.captured_at,
+                "brand": _specification_value(specifications, "品牌"),
+                "model": _specification_value(specifications, "型号")
+                or _specification_value(specifications, "认证型号"),
+                "seller_name": parsed.seller,
+                "store_type": store_type,
+                "store_type_basis": store_basis,
+                "list_price": _parse_price([parsed.list_price or ""]),
+                "displayed_price": None if conditional else headline,
+                "conditional_price": headline if conditional else None,
+                "promotion_conditions": () if parsed.price_label is None else (parsed.price_label,),
+                "selected_variant": None
+                if selected is None
+                else f"{selected.attribute}:{selected.value}",
+                "region": parsed.region,
+                "stock_status": stock_status,
+                "in_stock": normalize_jd_stock(stock_status, off_shelf=off_shelf),
+                "is_off_shelf": off_shelf,
+                "specifications": tuple(
+                    PlatformSpecificationObservation(key=key, raw_value=value)
+                    for key, value in specifications
+                ),
             }
         )
 
