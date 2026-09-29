@@ -57,7 +57,8 @@
 5. 业务层核心模块不得导入 `infrastructure`、`interfaces` 或任何适配子包，也不得导入上述第三方
    技术 SDK；只有 `sourcing.browser`、`sourcing.platforms`、`presentation.llm`、`presentation.rendering`
    可以使用各自需要的技术依赖；
-6. `infrastructure.storage` 实现各业务层声明的端口，只依赖 `domain` 与业务层核心契约；
+6. `infrastructure.storage` 实现各业务层声明的端口，只依赖 `domain`、业务层核心契约与
+   `infrastructure.local_security`（为数据库文件执行私有文件边界）；
 7. `interfaces` 是唯一组合根，也是唯一可以同时装配存储、浏览器、模型与业务用例的位置；
 8. 除 `interfaces` 外，任何包不得依赖 `evolution`，运行时业务流程因此无法触发改进流程。
 

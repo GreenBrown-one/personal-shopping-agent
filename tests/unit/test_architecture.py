@@ -25,8 +25,10 @@ AREAS = {
     "evolution": "evolution",
     "infrastructure": "infrastructure",
     "infrastructure.local_security": "infrastructure.local_security",
+    "infrastructure.storage": "infrastructure.storage",
     "interfaces": "interfaces",
     "interfaces.health": "interfaces.health",
+    "interfaces.mcp": "interfaces.mcp",
 }
 
 # Project areas each area may import (itself is always allowed).
@@ -43,16 +45,19 @@ ALLOWED_AREAS = {
     "presentation.llm": {"domain", "presentation"},
     "presentation.rendering": {"domain", "presentation"},
     "automation": {"domain", "intake", "sourcing", "presentation", "about"},
-    "infrastructure": {
+    "infrastructure": {"domain", "sourcing", "infrastructure.local_security"},
+    "infrastructure.local_security": set[str](),
+    "infrastructure.storage": {
         "domain",
+        "intake",
         "sourcing",
         "presentation",
         "automation",
         "infrastructure.local_security",
     },
-    "infrastructure.local_security": set[str](),
     "interfaces": set(AREAS.values()),
     "interfaces.health": {"about"},
+    "interfaces.mcp": set(AREAS.values()),
 }
 
 TECHNICAL_SDKS = {"alembic", "jinja2", "mcp", "openai", "playwright", "sqlalchemy"}
@@ -60,8 +65,9 @@ ALLOWED_SDKS = {
     "sourcing.browser": {"playwright"},
     "presentation.llm": {"openai"},
     "presentation.rendering": {"jinja2"},
-    "infrastructure": {"alembic", "sqlalchemy"},
+    "infrastructure.storage": {"alembic", "sqlalchemy"},
     "interfaces": TECHNICAL_SDKS,
+    "interfaces.mcp": TECHNICAL_SDKS,
 }
 
 
@@ -127,6 +133,8 @@ def test_rule_table_covers_every_area() -> None:
     assert set(ALLOWED_AREAS) == set(AREAS.values())
     assert _area(f"{PACKAGE}.sourcing.browser.manager") == "sourcing.browser"
     assert _area(f"{PACKAGE}.sourcing.collection") == "sourcing"
+    assert _area(f"{PACKAGE}.infrastructure.storage.repository") == "infrastructure.storage"
+    assert _area(f"{PACKAGE}.interfaces.mcp.server") == "interfaces.mcp"
     for unknown in ("other_package.module", f"{PACKAGE}.unclassified.module"):
         with pytest.raises(AssertionError, match="not assigned"):
             _area(unknown)
