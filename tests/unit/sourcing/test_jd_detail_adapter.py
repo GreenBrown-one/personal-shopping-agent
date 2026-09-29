@@ -70,7 +70,7 @@ def test_detail_parser_preserves_price_variant_stock_and_specification_context()
     assert result.selected_variant == "颜色:星夜黑; 存储容量:12GB+256GB"
     assert len(result.variant_options) == 4
     assert [option.selected for option in result.variant_options] == [True, False, True, False]
-    assert result.region == "云南省 曲靖市 麒麟区"
+    assert result.region == "北京市 海淀区"
     assert result.stock_status == "有货"
     assert result.in_stock is True
     assert not result.is_off_shelf

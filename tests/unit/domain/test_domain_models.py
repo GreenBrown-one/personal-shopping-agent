@@ -149,7 +149,7 @@ def test_product_offer_and_evidence_keep_distinct_contexts() -> None:
         url=HttpUrl("https://example.com/item/1"),
         sku="sku-1",
         variant="12GB+256GB 黑色",
-        region="云南省曲靖市",
+        region="北京市海淀区",
         captured_at=CAPTURED_AT,
         price=PriceBreakdown(
             displayed_price=Money(amount=Decimal("4299")),

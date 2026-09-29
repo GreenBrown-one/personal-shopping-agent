@@ -21,7 +21,7 @@ WARNING = RequirementIssueSeverity.WARNING
 
 def build_request(
     *criteria: ShoppingCriterion,
-    region: str | None = "云南省曲靖市",
+    region: str | None = "北京市海淀区",
 ) -> ShoppingRequest:
     return ShoppingRequest(
         query="续航优先的手机",

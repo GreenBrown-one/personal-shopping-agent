@@ -89,7 +89,7 @@ def build_offer(
     currency: str = "CNY",
     store_type: StoreType = StoreType.PLATFORM_SELF_OPERATED,
     in_stock: bool | None = True,
-    region: str | None = "云南省曲靖市",
+    region: str | None = "北京市海淀区",
     promotion_conditions: tuple[str, ...] = ("需领券",),
 ) -> Offer:
     field_by_kind = {

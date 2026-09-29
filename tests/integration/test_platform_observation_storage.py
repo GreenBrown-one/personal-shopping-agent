@@ -39,7 +39,7 @@ def build_request() -> ShoppingRequest:
         query="预算五千元、续航优先的手机",
         category="smartphone",
         budget=Budget(maximum=Money(amount=Decimal("5000"))),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         created_at=CAPTURED_AT,
     )
 
@@ -85,7 +85,7 @@ def build_detail(
         model="A1",
         seller_name="Example 官方旗舰店",
         displayed_price=price,
-        region="云南省 曲靖市 麒麟区",
+        region="北京市 海淀区",
         stock_status="有货",
         in_stock=True,
     )

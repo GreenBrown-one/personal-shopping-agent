@@ -57,7 +57,7 @@ def build_offer(product_id: UUID, *, minutes: int = 0, sku: str = "sku-1") -> Of
         url=HttpUrl(f"https://example.com/item/{sku}"),
         sku=sku,
         variant="12GB+256GB",
-        region="云南省曲靖市",
+        region="北京市海淀区",
         captured_at=CAPTURED_AT + timedelta(minutes=minutes),
         price=PriceBreakdown(estimated_total_cost=Money(amount=Decimal("4199"))),
         in_stock=True,
@@ -94,7 +94,7 @@ def test_repository_round_trips_all_domain_objects_and_preserves_conflicts() -> 
         category="smartphone",
         budget=Budget(maximum=Money(amount=Decimal("5000"))),
         criteria=(ShoppingCriterion(key="battery_capacity", minimum=Decimal("5000")),),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         created_at=CAPTURED_AT,
     )
     later_offer = build_offer(product.id, minutes=10, sku="sku-2")

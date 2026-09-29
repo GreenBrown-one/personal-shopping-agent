@@ -56,7 +56,7 @@ def build_request() -> ShoppingRequest:
         query="example phone",
         category="smartphone",
         budget=Budget(maximum=Money(amount=Decimal("5000"))),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         created_at=NOW,
     )
 
@@ -75,7 +75,7 @@ def build_detail(request_id: UUID, *, valid: bool = True) -> DetailObservation:
                 model="A1",
                 seller_name="Example 官方旗舰店",
                 displayed_price=Decimal("3999"),
-                region="云南省 曲靖市 麒麟区",
+                region="北京市 海淀区",
                 stock_status="有货",
                 in_stock=True,
             ),

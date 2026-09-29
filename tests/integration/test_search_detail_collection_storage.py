@@ -74,7 +74,7 @@ def build_request() -> ShoppingRequest:
         query="example phone",
         category="smartphone",
         budget=Budget(maximum=Money(amount=Decimal("5000"))),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         created_at=NOW,
     )
 

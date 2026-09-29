@@ -153,7 +153,7 @@ def seed_scored_workflow(engine: Engine) -> UUID:
         seller="JD self operated",
         store_type=StoreType.PLATFORM_SELF_OPERATED,
         url=HttpUrl("https://item.example.com/m5"),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         captured_at=NOW,
         price=PriceBreakdown(estimated_total_cost=Money(amount=Decimal("4000"))),
         in_stock=True,
@@ -320,7 +320,7 @@ def test_mcp_tools_are_discoverable_and_round_trip_structured_workflows() -> Non
                         "category": "smartphone",
                         "budget_maximum": "5000",
                         "stretch_budget_maximum": "5500",
-                        "region": "云南省曲靖市",
+                        "region": "北京市海淀区",
                         "criteria": [
                             {
                                 "key": "battery_capacity",

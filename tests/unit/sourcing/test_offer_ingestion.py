@@ -64,7 +64,7 @@ def build_detail(request_id: UUID) -> DetailObservation:
             model="A1",
             seller_name="Example 官方旗舰店",
             displayed_price=Decimal("3999"),
-            region="云南省 曲靖市 麒麟区",
+            region="北京市 海淀区",
             stock_status="有货",
             in_stock=True,
         ),

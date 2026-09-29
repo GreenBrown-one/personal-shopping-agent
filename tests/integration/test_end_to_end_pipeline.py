@@ -123,7 +123,7 @@ def test_explicit_jd_pipeline_runs_resumes_and_keeps_mcp_boundaries(tmp_path: Pa
                         "query": "Example Aurora Phone",
                         "category": "smartphone",
                         "budget_maximum": "5000",
-                        "region": "云南省 曲靖市 麒麟区",
+                        "region": "北京市 海淀区",
                         "criteria": [
                             {
                                 "key": "battery_capacity",
@@ -329,7 +329,7 @@ def test_sign_in_wall_stops_with_login_instructions_and_stays_resumable(
         ShoppingRequest(
             query="大电池手机",
             category="smartphone",
-            region="云南省曲靖市",
+            region="北京市海淀区",
             budget=Budget(maximum=Money(amount=Decimal("3000"))),
             criteria=(
                 ShoppingCriterion(key="battery_capacity", minimum=Decimal("5000"), unit="mAh"),

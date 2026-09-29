@@ -38,7 +38,7 @@ def build_request() -> ShoppingRequest:
         query="预算五千元、续航优先的手机",
         category="smartphone",
         budget=Budget(maximum=Money(amount=Decimal("5000"))),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         created_at=NOW,
     )
 

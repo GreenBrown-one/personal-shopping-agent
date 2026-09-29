@@ -93,7 +93,7 @@ def build_request(
             maximum=Money(amount=Decimal("100")),
             stretch_maximum=(Money(amount=Decimal("150")) if include_stretch else None),
         ),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         criteria=(
             ShoppingCriterion(
                 key="battery_capacity",
@@ -167,7 +167,7 @@ def build_fixture(
                 store_type=StoreType.PLATFORM_SELF_OPERATED,
                 url=HttpUrl(f"https://item.example.com/{index}"),
                 sku=str(index),
-                region="云南省曲靖市",
+                region="北京市海淀区",
                 captured_at=NOW,
                 price=PriceBreakdown(estimated_total_cost=price),
                 in_stock=True,

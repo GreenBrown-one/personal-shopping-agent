@@ -600,7 +600,7 @@ def build_service_inputs(
         seller="JD self operated",
         store_type=StoreType.PLATFORM_SELF_OPERATED,
         url=HttpUrl("https://item.example.com/1"),
-        region="云南省曲靖市",
+        region="北京市海淀区",
         captured_at=NOW,
         price=PriceBreakdown(estimated_total_cost=Money(amount=Decimal("80"))),
         in_stock=True,
