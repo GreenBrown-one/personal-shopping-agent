@@ -33,3 +33,5 @@ data/inbox/
 # Local automatic-collection ledger and generated comparison reports
 data/collection-budget.json
 data/compare_*.md
+# Locally saved shopping request files (personal purchase requirements)
+data/requests/
